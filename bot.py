@@ -414,25 +414,33 @@ async def work(message: Message):
         return
 
     player = get_player(message.from_user.id)
+
     if not player:
         await message.answer("Сначала начни игру командой /start.")
         return
 
     now = int(time.time())
 
-    # Не даём начать новое задание, если текущее ещё активно.
-    if player["job_due"] is not None and player["job_due"] > now:
-        await message.answer("Ты ещё не закончил предыдущее задание.")
+    if player["job_due"] is not None:
+        remaining = max(0, player["job_due"] - now)
+
+        if remaining > 0:
+            await message.answer(
+                f"⏳ Ты ещё не закончил предыдущее задание.\n"
+                f"Осталось: {remaining} сек."
+            )
+        else:
+            await message.answer("⏳ Подводим итоги задания...")
+
         return
 
     side = player["side"]
     district = random.choice(DISTRICTS)
     due = now + WORK_DURATION
 
-    # Ищем игрока противоположной стороны, который уже работает
-    # в этом же районе и ещё не закончил задание.
     with sqlite3.connect(DB_PATH) as con:
         con.row_factory = sqlite3.Row
+
         rival = con.execute("""
             SELECT user_id, name, side, experience
             FROM players
@@ -440,64 +448,81 @@ async def work(message: Message):
               AND job_district = ?
               AND job_due > ?
               AND user_id != ?
+              AND job_chat_id = ?
+            ORDER BY RANDOM()
             LIMIT 1
-        """, (side, district, now, message.from_user.id)).fetchone()
+        """, (
+            side,
+            district,
+            now,
+            message.from_user.id,
+            message.chat.id
+        )).fetchone()
 
         con.execute("""
             UPDATE players
             SET job_chat_id = ?, job_district = ?, job_due = ?
             WHERE user_id = ?
-        """, (message.chat.id, district, due, message.from_user.id))
-        con.commit()
+        """, (
+            message.chat.id,
+            district,
+            due,
+            message.from_user.id
+        ))
 
-    action = "отправился на задание" if side == "cop" else "отправился на мокруху"
-
-    text = (
-        f"{player['name']}, ты {action} в район «{district}».\n"
-        f"Результат будет через {WORK_DURATION} секунд."
-    )
-
-       if rival:
-        my_xp = player["experience"]
-        rival_xp = rival["experience"]
-
-        if my_xp > rival_xp:
-            result = f"🏆 Побеждает {player['name']}!"
-
-            with sqlite3.connect(DB_PATH) as con:
-                con.execute(
-                    "UPDATE players SET duel_wins = duel_wins + 1 WHERE user_id = ?",
-                    (message.from_user.id,),
-                )
-                con.execute(
-                    "UPDATE players SET duel_losses = duel_losses + 1 WHERE user_id = ?",
-                    (rival["user_id"],),
-                )
-                con.commit()
-
-        elif rival_xp > my_xp:
-            result = f"🏆 Побеждает {rival['name']}!"
-
-            with sqlite3.connect(DB_PATH) as con:
-                con.execute(
-                    "UPDATE players SET duel_losses = duel_losses + 1 WHERE user_id = ?",
-                    (message.from_user.id,),
-                )
-                con.execute(
-                    "UPDATE players SET duel_wins = duel_wins + 1 WHERE user_id = ?",
-                    (rival["user_id"],),
-                )
-                con.commit()
-
+        if side == "cop":
+            action = "отправился на задание"
         else:
-            result = "🤝 Ничья — у игроков одинаковый опыт."
+            action = "отправился на мокруху"
 
-        text += (
-            f"\n\n⚔️ Стычка в районе «{district}»!\n"
-            f"{player['name']} ({my_xp} опыта) против "
-            f"{rival['name']} ({rival_xp} опыта).\n"
-            f"{result}"
+        text = (
+            f"👤 {player['name']}\n\n"
+            f"📍 Район: {district}\n"
+            f"🚶 Ты {action}.\n"
+            f"⏳ Время выполнения: {WORK_DURATION} сек."
         )
+
+        if rival:
+            my_xp = player["experience"]
+            rival_xp = rival["experience"]
+
+            if my_xp > rival_xp:
+                winner_id = message.from_user.id
+                loser_id = rival["user_id"]
+                result = f"🏆 Победитель: {player['name']}"
+
+            elif rival_xp > my_xp:
+                winner_id = rival["user_id"]
+                loser_id = message.from_user.id
+                result = f"🏆 Победитель: {rival['name']}"
+
+            else:
+                winner_id = None
+                loser_id = None
+                result = "🤝 Ничья!"
+
+            if winner_id is not None:
+                con.execute("""
+                    UPDATE players
+                    SET duel_wins = duel_wins + 1
+                    WHERE user_id = ?
+                """, (winner_id,))
+
+                con.execute("""
+                    UPDATE players
+                    SET duel_losses = duel_losses + 1
+                    WHERE user_id = ?
+                """, (loser_id,))
+
+            text += (
+                f"\n\n⚔️ СТЫЧКА В РАЙОНЕ!\n\n"
+                f"👤 {player['name']} — {my_xp} опыта\n"
+                f"🆚\n"
+                f"👤 {rival['name']} — {rival_xp} опыта\n\n"
+                f"{result}"
+            )
+
+        con.commit()
 
     await message.answer(text)
 
