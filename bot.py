@@ -372,15 +372,31 @@ async def work(message: Message):
         await message.answer("Сначала начни игру командой /start.")
         return
 
-    if player["job_due"] is not None:
+    now = int(time.time())
+
+    # Не даём начать новое задание, если текущее ещё активно.
+    if player["job_due"] is not None and player["job_due"] > now:
         await message.answer("Ты ещё не закончил предыдущее задание.")
         return
 
     side = player["side"]
     district = random.choice(DISTRICTS)
-    due = int(time.time()) + WORK_DURATION
+    due = now + WORK_DURATION
 
+    # Ищем игрока противоположной стороны, который уже работает
+    # в этом же районе и ещё не закончил задание.
     with sqlite3.connect(DB_PATH) as con:
+        con.row_factory = sqlite3.Row
+        rival = con.execute("""
+            SELECT user_id, name, side, experience
+            FROM players
+            WHERE side != ?
+              AND job_district = ?
+              AND job_due > ?
+              AND user_id != ?
+            LIMIT 1
+        """, (side, district, now, message.from_user.id)).fetchone()
+
         con.execute("""
             UPDATE players
             SET job_chat_id = ?, job_district = ?, job_due = ?
@@ -389,10 +405,31 @@ async def work(message: Message):
         con.commit()
 
     action = "отправился на задание" if side == "cop" else "отправился на мокруху"
-    await message.answer(
+
+    text = (
         f"{player['name']}, ты {action} в район «{district}».\n"
-        "Результат будет через час."
+        f"Результат будет через {WORK_DURATION} секунд."
     )
+
+    if rival:
+        my_xp = player["experience"]
+        rival_xp = rival["experience"]
+
+        if my_xp > rival_xp:
+            result = f"🏆 Побеждает {player['name']}!"
+        elif rival_xp > my_xp:
+            result = f"🏆 Побеждает {rival['name']}!"
+        else:
+            result = "🤝 Ничья — у игроков одинаковый опыт."
+
+        text += (
+            f"\n\n⚔️ Стычка в районе «{district}»!\n"
+            f"{player['name']} ({my_xp} опыта) против "
+            f"{rival['name']} ({rival_xp} опыта).\n"
+            f"{result}"
+        )
+
+    await message.answer(text)
 
 
 async def finish_jobs():
