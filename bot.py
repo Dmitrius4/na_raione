@@ -262,6 +262,20 @@ def init_db():
                 job_due INTEGER
             )
         """)
+                columns = {
+            row[1]
+            for row in con.execute("PRAGMA table_info(players)").fetchall()
+        }
+
+        if "duel_wins" not in columns:
+            con.execute(
+                "ALTER TABLE players ADD COLUMN duel_wins INTEGER NOT NULL DEFAULT 0"
+            )
+
+        if "duel_losses" not in columns:
+            con.execute(
+                "ALTER TABLE players ADD COLUMN duel_losses INTEGER NOT NULL DEFAULT 0"
+            )
         con.commit()
 
 
@@ -353,15 +367,45 @@ async def profile(message: Message):
     experience = player["experience"]
     rank = get_rank(side, experience)
 
-    await message.answer(
+        await message.answer(
         "📁 ЛИЧНОЕ ДЕЛО\n\n"
         f"Имя: {player['name']}\n"
         f"Статус: {side_name(side)}\n"
         f"Звание: {rank}\n"
-        f"Опыт: {experience}"
+        f"Опыт: {experience}\n"
+        f"Побед в стычках: {player['duel_wins']}\n"
+        f"Поражений в стычках: {player['duel_losses']}"
     )
 
+@dp.message(Command("топ"))
+async def top_players(message: Message):
+    with sqlite3.connect(DB_PATH) as con:
+        con.row_factory = sqlite3.Row
+        players = con.execute("""
+            SELECT name, side, experience, duel_wins, duel_losses
+            FROM players
+            ORDER BY experience DESC, duel_wins DESC, name COLLATE NOCASE
+            LIMIT 10
+        """).fetchall()
 
+    if not players:
+        await message.answer("Пока в игре нет игроков.")
+        return
+
+    lines = ["🏆 ТОП-10 ИГРОКОВ\n"]
+
+    for place, player in enumerate(players, start=1):
+        icon = "👮" if player["side"] == "cop" else "🦹"
+        rank = get_rank(player["side"], player["experience"])
+
+        lines.append(
+            f"{place}. {icon} {player['name']} — {player['experience']} опыта\n"
+            f"   {rank} · Побед: {player['duel_wins']} · "
+            f"Поражений: {player['duel_losses']}"
+        )
+
+    await message.answer("\n".join(lines))
+    
 @dp.message(Command("работать"))
 async def work(message: Message):
     if not message.from_user:
@@ -411,14 +455,38 @@ async def work(message: Message):
         f"Результат будет через {WORK_DURATION} секунд."
     )
 
-    if rival:
+       if rival:
         my_xp = player["experience"]
         rival_xp = rival["experience"]
 
         if my_xp > rival_xp:
             result = f"🏆 Побеждает {player['name']}!"
+
+            with sqlite3.connect(DB_PATH) as con:
+                con.execute(
+                    "UPDATE players SET duel_wins = duel_wins + 1 WHERE user_id = ?",
+                    (message.from_user.id,),
+                )
+                con.execute(
+                    "UPDATE players SET duel_losses = duel_losses + 1 WHERE user_id = ?",
+                    (rival["user_id"],),
+                )
+                con.commit()
+
         elif rival_xp > my_xp:
             result = f"🏆 Побеждает {rival['name']}!"
+
+            with sqlite3.connect(DB_PATH) as con:
+                con.execute(
+                    "UPDATE players SET duel_losses = duel_losses + 1 WHERE user_id = ?",
+                    (message.from_user.id,),
+                )
+                con.execute(
+                    "UPDATE players SET duel_wins = duel_wins + 1 WHERE user_id = ?",
+                    (rival["user_id"],),
+                )
+                con.commit()
+
         else:
             result = "🤝 Ничья — у игроков одинаковый опыт."
 
