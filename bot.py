@@ -369,7 +369,7 @@ async def profile(message: Message):
     experience = player["experience"]
     rank = get_rank(side, experience)
 
-        await message.answer(
+    await message.answer(
         "📁 ЛИЧНОЕ ДЕЛО\n\n"
         f"Имя: {player['name']}\n"
         f"Статус: {side_name(side)}\n"
@@ -378,7 +378,7 @@ async def profile(message: Message):
         f"Побед в стычках: {player['duel_wins']}\n"
         f"Поражений в стычках: {player['duel_losses']}"
     )
-
+    
 @dp.message(Command("топ"))
 async def top_players(message: Message):
     with sqlite3.connect(DB_PATH) as con:
