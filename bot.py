@@ -262,7 +262,8 @@ def init_db():
                 job_due INTEGER
             )
         """)
-                columns = {
+
+        columns = {
             row[1]
             for row in con.execute("PRAGMA table_info(players)").fetchall()
         }
@@ -276,6 +277,7 @@ def init_db():
             con.execute(
                 "ALTER TABLE players ADD COLUMN duel_losses INTEGER NOT NULL DEFAULT 0"
             )
+
         con.commit()
 
 
