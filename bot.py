@@ -584,8 +584,46 @@ async def finish_jobs():
 
 async def main():
     init_db()
-    asyncio.create_task(finish_jobs())
-    await dp.start_polling(bot)
+
+    print("✅ База данных подключена.", flush=True)
+
+    jobs_task = asyncio.create_task(finish_jobs())
+
+    print("✅ Система заданий запущена.", flush=True)
+
+    vk_task = None
+
+    try:
+        from vk_bot import run_vk_bot
+
+        vk_task = asyncio.create_task(run_vk_bot())
+
+        print("✅ Модуль ВКонтакте загружен.", flush=True)
+
+    except Exception as error:
+        print(
+            f"❌ Ошибка загрузки VK: {error}",
+            flush=True
+        )
+
+    print("🔄 Запуск Telegram-бота...", flush=True)
+
+    try:
+        await dp.start_polling(bot)
+
+    finally:
+        jobs_task.cancel()
+
+        tasks = [jobs_task]
+
+        if vk_task is not None:
+            vk_task.cancel()
+            tasks.append(vk_task)
+
+        await asyncio.gather(
+            *tasks,
+            return_exceptions=True
+        )
 
 
 if __name__ == "__main__":
